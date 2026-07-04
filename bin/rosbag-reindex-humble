@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Reindex a rosbag2 directory, then run jazzy2humble metadata conversion in place.
+#
+# Drop-in replacement for: ros2 bag reindex <bag_dir> [-s STORAGE]
+# jazzy2humble runs by default (no-op on already-Humble bags).
+
+set -euo pipefail
+
+JAZZY2HUMBLE_ROOT="${JAZZY2HUMBLE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+CONVERTER="${JAZZY2HUMBLE_ROOT}/convert_rosbag_jazzy2humble.py"
+RUN_JAZZY2HUMBLE=1
+REINDEX_ARGS=()
+
+usage() {
+    cat <<'EOF'
+Usage: rosbag-reindex-humble <bag_dir> [-s STORAGE]
+
+Reconstruct metadata.yaml with ros2 bag reindex, then convert Jazzy metadata to
+Humble-compatible format in place (harmless on bags that are already Humble).
+
+Options:
+  --no-jazzy2humble   Skip jazzy2humble conversion (reindex only)
+  -h, --help          Show this help
+
+Environment:
+  JAZZY2HUMBLE_ROOT   Path to this repository (auto-detected from install layout)
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --no-jazzy2humble)
+            RUN_JAZZY2HUMBLE=0
+            shift
+            ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            REINDEX_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if [[ ${#REINDEX_ARGS[@]} -eq 0 ]]; then
+    usage >&2
+    exit 1
+fi
+
+# First positional argument is the bag directory (ros2 bag reindex convention).
+bag_dir="${REINDEX_ARGS[0]}"
+if [[ ! -d "$bag_dir" ]]; then
+    echo "rosbag-reindex-humble: bag directory does not exist: $bag_dir" >&2
+    exit 1
+fi
+bag_dir="$(cd "$bag_dir" && pwd)"
+
+if ! command -v ros2 >/dev/null 2>&1; then
+    echo "rosbag-reindex-humble: ros2 not found — source your ROS 2 setup first" >&2
+    exit 1
+fi
+
+echo "rosbag-reindex-humble: reindexing $bag_dir"
+ros2 bag reindex "${REINDEX_ARGS[@]}"
+
+if [[ "$RUN_JAZZY2HUMBLE" -eq 1 ]]; then
+    if [[ ! -f "$CONVERTER" ]]; then
+        echo "rosbag-reindex-humble: converter not found at $CONVERTER" >&2
+        exit 1
+    fi
+    echo "rosbag-reindex-humble: jazzy2humble --in-place $bag_dir"
+    python3 "$CONVERTER" "$bag_dir" --in-place
+fi
